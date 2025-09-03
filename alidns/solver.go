@@ -3,8 +3,10 @@ package alidns
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
+	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth"
 	"github.com/aliyun/alibaba-cloud-sdk-go/sdk/auth/credentials"
 	"github.com/jetstack/cert-manager/pkg/acme/webhook"
 	v1alpha1 "github.com/jetstack/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
@@ -89,22 +91,36 @@ func (s *Solver) newClientFromChallenge(ch *v1alpha1.ChallengeRequest) (*Client,
 	return client, nil
 }
 
-func (s *Solver) getCredential(cfg *Config, ns string) (*credentials.AccessKeyCredential, error) {
+func (s *Solver) getCredential(cfg *Config, ns string) (auth.Credential, error) {
 	accessKey, err := s.getSecretData(cfg.AccessKeySecretRef, ns)
 	if err != nil {
 		return nil, err
+	}
+	if len(accessKey) > 0 {
+		if err := os.Setenv("ALIBABA_CLOUD_ACCESS_KEY_ID", string(accessKey)); err != nil {
+			return nil, err
+		}
 	}
 
 	secretKey, err := s.getSecretData(cfg.SecretKeySecretRef, ns)
 	if err != nil {
 		return nil, err
 	}
+	if len(secretKey) > 0 {
+		if err := os.Setenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET", string(secretKey)); err != nil {
+			return nil, err
+		}
+	}
 
-	return credentials.NewAccessKeyCredential(string(accessKey), string(secretKey)), nil
+	return credentials.NewDefaultCredentialsProvider(), nil
 }
 
 func (s *Solver) getSecretData(selector cmmetav1.SecretKeySelector, ns string) ([]byte, error) {
-	secret, err := s.client.CoreV1().Secrets(ns).Get(context.TODO(),selector.Name, metav1.GetOptions{})
+	if selector.Name == "" || selector.Key == "" {
+		return nil, nil
+	}
+
+	secret, err := s.client.CoreV1().Secrets(ns).Get(context.TODO(), selector.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to load secret %q", ns+"/"+selector.Name)
 	}
